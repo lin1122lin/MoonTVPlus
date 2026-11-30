@@ -69,9 +69,14 @@ public class MainActivity extends ComponentActivity {
     private boolean fullscreenOrientationLocked;
     private ConnectionPanel connectionPanel;
     private boolean pageFailed;
+    private boolean pageVisible;
     private volatile boolean localOfflinePage;
     private final Handler loadingHandler = new Handler(Looper.getMainLooper());
-    private final Runnable loadingTimeout = () -> showConnectionPanel("站点暂未加载完成，可先查看本机下载。");
+    private final Runnable loadingTimeout = () -> {
+        if (!pageVisible && !pageFailed) {
+            showConnectionPanel("站点暂未加载完成，可先查看本机下载。");
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -233,6 +238,13 @@ public class MainActivity extends ComponentActivity {
         connectionPanel.setMessage(message); connectionPanel.setVisibility(View.VISIBLE); connectionPanel.bringToFront();
     }
 
+    private void showWebContent() {
+        if (pageFailed) return;
+        pageVisible = true;
+        loadingHandler.removeCallbacks(loadingTimeout);
+        connectionPanel.setVisibility(View.GONE);
+    }
+
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent); setIntent(intent);
         if (intent.getBooleanExtra("showLegacyDownloads", false)) {
@@ -266,14 +278,16 @@ public class MainActivity extends ComponentActivity {
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
             localOfflinePage = OfflineWebContent.isOfflineUrl(Uri.parse(url));
             pageFailed = false;
+            pageVisible = false;
             showConnectionPanel(localOfflinePage ? "正在读取本机缓存…" : "正在连接 LinTVPlus…");
             loadingHandler.removeCallbacks(loadingTimeout); loadingHandler.postDelayed(loadingTimeout, 20000);
         }
+        @Override public void onPageCommitVisible(WebView view, String url) {
+            // A usable document must not wait for slow images or other linked resources.
+            showWebContent();
+        }
         @Override public void onPageFinished(WebView view, String url) {
-            loadingHandler.removeCallbacks(loadingTimeout);
-            if (!pageFailed) {
-                connectionPanel.setVisibility(View.GONE);
-            }
+            showWebContent();
         }
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (request.isForMainFrame()) { pageFailed = true; showConnectionPanel("暂时无法连接站点，仍可查看本机下载。"); }
