@@ -48,13 +48,13 @@ internal fun ConnectionScreen(
     onDownloads: () -> Unit, onLegacy: () -> Unit, onRetry: () -> Unit,
 ) {
     Surface(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 32.dp),
+        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(max = 360.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(painterResource(R.drawable.logo), null, Modifier.size(80.dp))
-                Spacer(Modifier.height(16.dp))
+                Image(painterResource(R.drawable.logo), null, Modifier.size(64.dp))
+                Spacer(Modifier.height(12.dp))
                 Text("LinTVPlus", style = MaterialTheme.typography.headlineSmall)
-                Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(24.dp))
                 Text(when (status) {
                     ConnectionStatus.CONNECTING -> "正在连接"
                     ConnectionStatus.SLOW -> "连接较慢"
@@ -63,22 +63,22 @@ internal fun ConnectionScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
                 Box(Modifier.fillMaxWidth().height(4.dp)) {
                     if (status != ConnectionStatus.FAILED) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(12.dp))
                 FilledTonalButton(onClick = onRetry, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Default.Refresh, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("重试连接")
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(16.dp))
                 HorizontalDivider()
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(12.dp))
                 Text("离线内容", Modifier.align(Alignment.Start), style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
                 OutlinedButton(onClick = onDownloads, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))

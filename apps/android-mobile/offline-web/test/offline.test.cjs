@@ -407,7 +407,7 @@ test('build emits the native allowlist contract with local HLS and no shared wri
   try {
     require('../build.cjs')(output);
     assert.deepEqual(fs.readdirSync(output).sort(), ['HLS-LICENSE.txt', 'hls.mjs', 'index.html', 'logo.png', 'offline-app.js', 'offline.css', 'video-cache.js', 'partial-cache-playlist.js'].sort());
-    for (const name of ['index.html', 'offline-app.js', 'offline.css', 'video-cache.js']) {
+    for (const name of ['index.html', 'offline.css']) {
       assert.deepEqual(fs.readFileSync(path.join(output, name)), fs.readFileSync(path.join(root, 'src', name)));
     }
     assert.deepEqual(fs.readFileSync(path.join(output, 'hls.mjs')), fs.readFileSync(require.resolve('hls.js/dist/hls.mjs')));
@@ -415,11 +415,16 @@ test('build emits the native allowlist contract with local HLS and no shared wri
     assert.ok(fs.statSync(path.join(output, 'HLS-LICENSE.txt')).size > 0);
     const ts = require('typescript');
     const shared = ts.transpileModule(fs.readFileSync(path.resolve(root, '../../../src/lib/partial-cache-playlist.ts'), 'utf8'), {
-      compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ES2020 }, reportDiagnostics: true,
+      compilerOptions: { target: ts.ScriptTarget.ES2018, module: ts.ModuleKind.ES2020 }, reportDiagnostics: true,
     });
     assert.equal(fs.readFileSync(path.join(output, 'partial-cache-playlist.js'), 'utf8'), shared.outputText);
     for (const name of ['offline-app.js', 'video-cache.js']) {
       const source = fs.readFileSync(path.join(output, name), 'utf8');
+      const compiled = ts.transpileModule(fs.readFileSync(path.join(root, 'src', name), 'utf8'), {
+        compilerOptions: { target: ts.ScriptTarget.ES2018, module: ts.ModuleKind.ES2020 }, reportDiagnostics: true,
+      });
+      assert.equal(source, compiled.outputText);
+      assert.ok(!source.includes('?.') && !source.includes('??') && !source.includes('Promise.allSettled'));
       for (const match of source.matchAll(/from ['"]\.\/([^'"]+)['"]/g)) assert.ok(fs.existsSync(path.join(output, match[1])));
     }
   } finally { fs.rmSync(output, { recursive: true, force: true }); }

@@ -176,7 +176,7 @@ class StartupLoadingTest {
                     awaitCondition("document parsed before image finishes") {
                         scenario.onActivity {
                             webView(it).evaluateJavascript(
-                                "document.querySelector('h1')?.textContent === 'Startup fixture'"
+                                "(function(){var h=document.querySelector('h1');return !!h && h.textContent === 'Startup fixture';})()"
                             ) { result -> documentVisible.set(result == "true") }
                         }
                         documentVisible.get()
@@ -208,11 +208,21 @@ class StartupLoadingTest {
     private fun withOfflinePage(block: (ActivityScenario<MainActivity>) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .putExtra("showLegacyDownloads", true)).use { scenario ->
             awaitCondition("bundled offline page loaded") {
                 var loaded = false
                 scenario.onActivity { loaded = panel(it).visibility == View.GONE }
                 loaded
+            }
+            val readerReady = AtomicBoolean(false)
+            awaitCondition("offline reader initializes without script errors") {
+                scenario.onActivity {
+                    webView(it).evaluateJavascript(
+                        "document.getElementById('summary').textContent.indexOf('集完整缓存') !== -1 && document.getElementById('error').hidden"
+                    ) { result -> readerReady.set(result == "true") }
+                }
+                readerReady.get()
             }
             block(scenario)
         }

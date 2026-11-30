@@ -4,12 +4,19 @@ const ts = require('typescript');
 const root = path.resolve(__dirname, '../../..');
 function build(output = path.resolve(__dirname, '../app/src/main/assets/offline')) {
   const partial = ts.transpileModule(fs.readFileSync(path.join(root, 'src/lib/partial-cache-playlist.ts'), 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ES2020 }, reportDiagnostics: true,
+    compilerOptions: { target: ts.ScriptTarget.ES2018, module: ts.ModuleKind.ES2020 }, reportDiagnostics: true,
   });
   if (partial.diagnostics?.some(item => item.category === ts.DiagnosticCategory.Error)) throw new Error('Partial cache helper compilation failed');
   fs.mkdirSync(output, { recursive: true });
   for (const name of fs.readdirSync(path.join(__dirname, 'src'))) {
-    fs.copyFileSync(path.join(__dirname, 'src', name), path.join(output, name));
+    const source = path.join(__dirname, 'src', name);
+    if (name.endsWith('.js')) {
+      const compiled = ts.transpileModule(fs.readFileSync(source, 'utf8'), {
+        compilerOptions: { target: ts.ScriptTarget.ES2018, module: ts.ModuleKind.ES2020 }, reportDiagnostics: true,
+      });
+      if (compiled.diagnostics?.some(item => item.category === ts.DiagnosticCategory.Error)) throw new Error(`Compilation failed: ${name}`);
+      fs.writeFileSync(path.join(output, name), compiled.outputText);
+    } else fs.copyFileSync(source, path.join(output, name));
   }
   fs.writeFileSync(path.join(output, 'partial-cache-playlist.js'), partial.outputText);
   fs.copyFileSync(require.resolve('hls.js/dist/hls.mjs'), path.join(output, 'hls.mjs'));
