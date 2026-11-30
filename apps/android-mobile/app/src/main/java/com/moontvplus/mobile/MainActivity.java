@@ -74,7 +74,7 @@ public class MainActivity extends ComponentActivity {
     private final Handler loadingHandler = new Handler(Looper.getMainLooper());
     private final Runnable loadingTimeout = () -> {
         if (!pageVisible && !pageFailed) {
-            showConnectionPanel("站点暂未加载完成，可先查看本机下载。");
+            showConnectionPanel("连接耗时较长，可以重试或查看离线内容。", ConnectionStatus.SLOW);
         }
     };
 
@@ -230,12 +230,17 @@ public class MainActivity extends ComponentActivity {
                 this::openLegacyDownloads,
                 () -> webView.loadUrl(normalizeBaseUrl(BuildConfig.BASE_URL)));
         root.addView(connectionPanel, new FrameLayout.LayoutParams(-1, -1));
-        showConnectionPanel("正在连接 LinTVPlus…");
+        showConnectionPanel("正在连接站点…", ConnectionStatus.CONNECTING);
     }
 
     private void showConnectionPanel(String message) {
+        loadingHandler.removeCallbacks(loadingTimeout);
+        showConnectionPanel(message, ConnectionStatus.FAILED);
+    }
+
+    private void showConnectionPanel(String message, ConnectionStatus status) {
         if (connectionPanel == null) return;
-        connectionPanel.setMessage(message); connectionPanel.setVisibility(View.VISIBLE); connectionPanel.bringToFront();
+        connectionPanel.setMessage(message, status); connectionPanel.setVisibility(View.VISIBLE); connectionPanel.bringToFront();
     }
 
     private void showWebContent() {
@@ -249,7 +254,7 @@ public class MainActivity extends ComponentActivity {
         super.onNewIntent(intent); setIntent(intent);
         if (intent.getBooleanExtra("showLegacyDownloads", false)) {
             openLegacyDownloads();
-        } else {
+        } else if (webView.getUrl() == null) {
             webView.loadUrl(normalizeBaseUrl(BuildConfig.BASE_URL));
         }
     }
@@ -270,6 +275,12 @@ public class MainActivity extends ComponentActivity {
     }
 
     private final class MobileWebViewClient extends WebViewClient {
+        private boolean isCurrentDocument(WebView view, String url) {
+            return url != null && view.getUrl() != null
+                    && Uri.parse(url).buildUpon().fragment(null).build().equals(
+                            Uri.parse(view.getUrl()).buildUpon().fragment(null).build());
+        }
+
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             WebResourceResponse local = OfflineWebContent.response(MainActivity.this, request.getUrl());
             if (local != null) return local;
@@ -279,21 +290,26 @@ public class MainActivity extends ComponentActivity {
             localOfflinePage = OfflineWebContent.isOfflineUrl(Uri.parse(url));
             pageFailed = false;
             pageVisible = false;
-            showConnectionPanel(localOfflinePage ? "正在读取本机缓存…" : "正在连接 LinTVPlus…");
+            showConnectionPanel(localOfflinePage ? "正在读取本机缓存…" : "正在连接站点…", ConnectionStatus.CONNECTING);
             loadingHandler.removeCallbacks(loadingTimeout); loadingHandler.postDelayed(loadingTimeout, 20000);
         }
         @Override public void onPageCommitVisible(WebView view, String url) {
             // A usable document must not wait for slow images or other linked resources.
-            showWebContent();
+            if (isCurrentDocument(view, url)) showWebContent();
         }
         @Override public void onPageFinished(WebView view, String url) {
-            showWebContent();
+            if (isCurrentDocument(view, url)) showWebContent();
         }
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) { pageFailed = true; showConnectionPanel("暂时无法连接站点，仍可查看本机下载。"); }
+            if (request.isForMainFrame() && isCurrentDocument(view, request.getUrl().toString())) {
+                if (error.getDescription().toString().contains("ERR_ABORTED")) return;
+                pageFailed = true; showConnectionPanel("网络连接失败，请检查网络后重试。");
+            }
         }
         @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
-            if (request.isForMainFrame() && response.getStatusCode() >= 400) { pageFailed = true; showConnectionPanel("站点暂不可用，仍可查看本机下载。"); }
+            if (request.isForMainFrame() && isCurrentDocument(view, request.getUrl().toString()) && response.getStatusCode() >= 400) {
+                pageFailed = true; showConnectionPanel("站点暂不可用（HTTP " + response.getStatusCode() + "），请稍后重试。");
+            }
         }
         @Override
         public boolean shouldOverrideUrlLoading(
@@ -316,8 +332,10 @@ public class MainActivity extends ComponentActivity {
                 SslError error
         ) {
             handler.cancel();
-            pageFailed = true;
-            showConnectionPanel("站点证书验证失败，请检查网络和系统时间。");
+            if (isCurrentDocument(view, error.getUrl())) {
+                pageFailed = true;
+                showConnectionPanel("站点证书验证失败，请检查网络和系统时间。");
+            }
         }
     }
 

@@ -187,6 +187,41 @@ jobs:
             -PVERSION_NAME="$VERSION_NAME" \
             -PVERSION_CODE="$VERSION_CODE"
 
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Android UI and startup regression tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 2048M
+          disable-animations: true
+          working-directory: apps/android-mobile
+          script: |
+            adb shell wm size 720x1280
+            adb shell wm density 320
+            gradle connectedDebugAndroidTest -PVERSION_CODE=${{ steps.metadata.outputs.version_code }} -PUPDATE_MANIFEST_URL=http://127.0.0.1:9/disabled
+            mkdir -p /tmp/android-ui-screenshots
+            adb pull /sdcard/Android/data/com.moontvplus.mobile/files/startup-failed.png /tmp/android-ui-screenshots/ || true
+            adb pull /sdcard/Android/data/com.moontvplus.mobile/files/startup-slow.png /tmp/android-ui-screenshots/ || true
+
+      - name: Upload Android UI reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-ui-reports-${{ steps.metadata.outputs.version_name }}
+          path: |
+            apps/android-mobile/app/build/reports/androidTests/connected/**
+            apps/android-mobile/app/build/outputs/androidTest-results/connected/**
+            /tmp/android-ui-screenshots/*
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Collect APK artifact
         run: |
           mkdir -p /tmp/android-mobile-apk

@@ -5,6 +5,10 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.net.Uri
+import androidx.test.filters.SdkSuppress
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -18,6 +22,116 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class StartupLoadingTest {
+    @Test fun loginCookieSurvivesThePostLoginNavigation() {
+        val cookieReceived = AtomicBoolean(false)
+        ServerSocket(0).use { server ->
+            val responder = thread(isDaemon = true) {
+                try {
+                    while (!server.isClosed) server.accept().use { socket ->
+                        socket.soTimeout = 5000
+                        val reader = socket.getInputStream().bufferedReader()
+                        val request = reader.readLine() ?: return@use
+                        val headers = mutableListOf<String>()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            headers.add(line)
+                        }
+                        val path = request.split(" ")[1]
+                        val body = when (path) {
+                            "/login" -> "<html><body>Login fixture<script>" +
+                                "fetch('/api/login',{method:'POST',body:'test'}).then(r=>{if(r.ok)location.replace('/home')})" +
+                                "</script></body></html>"
+                            "/home" -> {
+                                cookieReceived.set(headers.any { it.startsWith("Cookie:", true) && it.contains("fixture_auth=ok") })
+                                "<html><body>Signed in</body></html>"
+                            }
+                            else -> "{}"
+                        }.toByteArray()
+                        val cookie = if (path == "/api/login") "Set-Cookie: fixture_auth=ok; Path=/; HttpOnly; SameSite=Lax\r\n" else ""
+                        socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n" +
+                            cookie + "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                        socket.getOutputStream().write(body)
+                    }
+                } catch (_: java.io.IOException) {
+                    // The fixture server is closed after the Activity exits.
+                }
+            }
+            try {
+                withOfflinePage { scenario ->
+                    scenario.onActivity { webView(it).loadUrl("http://127.0.0.1:${server.localPort}/login") }
+                    awaitCondition("login redirected to visible home with cookie") {
+                        var ready = false
+                        scenario.onActivity { ready = webView(it).url?.endsWith("/home") == true && panel(it).visibility == View.GONE }
+                        ready && cookieReceived.get()
+                    }
+                }
+            } finally {
+                server.close()
+                responder.join(6000)
+            }
+        }
+    }
+
+    @Test fun launcherReentryPreservesTheCurrentPageAndWebViewState() {
+        withOfflinePage { scenario ->
+            scenario.onActivity { webView(it).evaluateJavascript("document.title = 'Retained page'", null) }
+            awaitCondition("fixture title set") {
+                var ready = false
+                scenario.onActivity { ready = webView(it).title == "Retained page" }
+                ready
+            }
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            context.startActivity(Intent(context, MainActivity::class.java)
+                .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity {
+                assertEquals(OfflineWebContent.url(), webView(it).url)
+                assertEquals("Retained page", webView(it).title)
+                assertEquals(View.GONE, panel(it).visibility)
+            }
+        }
+    }
+
+    @Test fun restoringAnActivityDoesNotLeaveTheConnectionPanelVisible() {
+        withOfflinePage { scenario ->
+            scenario.recreate()
+            awaitCondition("restored document visible") {
+                var visible = false
+                scenario.onActivity { visible = panel(it).visibility == View.GONE }
+                visible
+            }
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 26)
+    fun staleCallbacksCannotHideLoadingOrReplaceTheCurrentPageWithAnError() {
+        withOfflinePage { scenario ->
+            scenario.onActivity {
+                val view = webView(it)
+                val client = view.webViewClient
+                val current = view.url!!
+                val stale = "https://example.invalid/old"
+                client.onPageStarted(view, current, null)
+                client.onPageCommitVisible(view, stale)
+                client.onPageFinished(view, stale)
+                assertEquals(View.VISIBLE, panel(it).visibility)
+                client.onPageCommitVisible(view, current)
+                assertEquals(View.GONE, panel(it).visibility)
+                val response = WebResourceResponse("text/plain", "UTF-8", 503, "Unavailable", emptyMap(), null)
+                client.onReceivedHttpError(view, request(stale), response)
+                assertEquals(View.GONE, panel(it).visibility)
+                client.onReceivedHttpError(view, request(current), response)
+                client.onPageFinished(view, current)
+                assertEquals(View.VISIBLE, panel(it).visibility)
+                client.onPageStarted(view, current, null)
+                client.onPageCommitVisible(view, current)
+                assertEquals(View.GONE, panel(it).visibility)
+            }
+        }
+    }
+
     @Test fun visibleDocumentDoesNotWaitForSlowImageOrReappearAfterTimeout() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val requested = CountDownLatch(1)
@@ -90,6 +204,28 @@ class StartupLoadingTest {
 
     private fun panel(activity: MainActivity) = root(activity).getChildAt(1) as ConnectionPanel
     private fun webView(activity: MainActivity) = root(activity).getChildAt(0) as WebView
+
+    private fun withOfflinePage(block: (ActivityScenario<MainActivity>) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)
+            .putExtra("showLegacyDownloads", true)).use { scenario ->
+            awaitCondition("bundled offline page loaded") {
+                var loaded = false
+                scenario.onActivity { loaded = panel(it).visibility == View.GONE }
+                loaded
+            }
+            block(scenario)
+        }
+    }
+
+    private fun request(url: String) = object : WebResourceRequest {
+        override fun getUrl() = Uri.parse(url)
+        override fun isForMainFrame() = true
+        override fun isRedirect() = false
+        override fun hasGesture() = false
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders() = emptyMap<String, String>()
+    }
 
     private fun awaitCondition(message: String, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 10_000
