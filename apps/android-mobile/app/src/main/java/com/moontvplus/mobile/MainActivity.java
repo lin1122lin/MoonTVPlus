@@ -228,7 +228,12 @@ public class MainActivity extends ComponentActivity {
         connectionPanel = new ConnectionPanel(this,
                 () -> startActivity(new Intent(this, DownloadsActivity.class)),
                 this::openLegacyDownloads,
-                () -> webView.loadUrl(normalizeBaseUrl(BuildConfig.BASE_URL)));
+                () -> {
+                    pageFailed = false;
+                    pageVisible = false;
+                    showConnectionPanel("正在连接站点…", ConnectionStatus.CONNECTING);
+                    webView.loadUrl(normalizeBaseUrl(BuildConfig.BASE_URL));
+                });
         root.addView(connectionPanel, new FrameLayout.LayoutParams(-1, -1));
         showConnectionPanel("正在连接站点…", ConnectionStatus.CONNECTING);
     }
@@ -240,6 +245,10 @@ public class MainActivity extends ComponentActivity {
 
     private void showConnectionPanel(String message, ConnectionStatus status) {
         if (connectionPanel == null) return;
+        if (status == ConnectionStatus.CONNECTING) {
+            loadingHandler.removeCallbacks(loadingTimeout);
+            loadingHandler.postDelayed(loadingTimeout, 20000);
+        }
         connectionPanel.setMessage(message, status); connectionPanel.setVisibility(View.VISIBLE); connectionPanel.bringToFront();
     }
 
@@ -291,7 +300,6 @@ public class MainActivity extends ComponentActivity {
             pageFailed = false;
             pageVisible = false;
             showConnectionPanel(localOfflinePage ? "正在读取本机缓存…" : "正在连接站点…", ConnectionStatus.CONNECTING);
-            loadingHandler.removeCallbacks(loadingTimeout); loadingHandler.postDelayed(loadingTimeout, 20000);
         }
         @Override public void onPageCommitVisible(WebView view, String url) {
             // A usable document must not wait for slow images or other linked resources.
