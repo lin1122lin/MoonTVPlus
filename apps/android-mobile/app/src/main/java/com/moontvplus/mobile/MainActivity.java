@@ -292,6 +292,8 @@ public class MainActivity extends ComponentActivity {
         }
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            // Resource requests can precede the UI-thread onPageStarted callback.
+            if (request.isForMainFrame()) localOfflinePage = OfflineWebContent.isOfflineUrl(request.getUrl());
             WebResourceResponse local = OfflineWebContent.response(MainActivity.this, request.getUrl());
             if (local != null) return local;
             return localOfflinePage && !request.isForMainFrame() ? OfflineWebContent.blocked() : null;

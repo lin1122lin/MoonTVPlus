@@ -13,6 +13,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.net.ServerSocket
 import java.net.Socket
@@ -23,6 +24,23 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 class StartupLoadingTest {
+    @Test @SdkSuppress(minSdkVersion = 26)
+    fun onlineResourcesAreNotBlockedBeforeThePageStartedCallback() {
+        withOfflinePage { scenario ->
+            scenario.onActivity {
+                val view = webView(it)
+                val client = view.webViewClient
+                assertNull(client.shouldInterceptRequest(view, request("http://127.0.0.1/fixture")))
+                assertNull(client.shouldInterceptRequest(view, request("http://127.0.0.1/slow.png", false)))
+                val localPage = client.shouldInterceptRequest(view, request(OfflineWebContent.url()))!!
+                localPage.data.close()
+                val blocked = client.shouldInterceptRequest(view, request("https://example.invalid/api/private", false))!!
+                assertEquals(403, blocked.statusCode)
+                blocked.data.close()
+            }
+        }
+    }
+
     @Test fun loginCookieSurvivesThePostLoginNavigation() {
         val cookieReceived = AtomicBoolean(false)
         ServerSocket(0).use { server ->
@@ -238,9 +256,9 @@ class StartupLoadingTest {
         }
     }
 
-    private fun request(url: String) = object : WebResourceRequest {
+    private fun request(url: String, mainFrame: Boolean = true) = object : WebResourceRequest {
         override fun getUrl() = Uri.parse(url)
-        override fun isForMainFrame() = true
+        override fun isForMainFrame() = mainFrame
         override fun isRedirect() = false
         override fun hasGesture() = false
         override fun getMethod() = "GET"
