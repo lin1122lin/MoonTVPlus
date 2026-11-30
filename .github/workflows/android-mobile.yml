@@ -205,7 +205,7 @@ jobs:
           script: |
             adb shell wm size 720x1280
             adb shell wm density 320
-            gradle connectedDebugAndroidTest -PVERSION_CODE=${{ steps.metadata.outputs.version_code }} -PUPDATE_MANIFEST_URL=http://127.0.0.1:9/disabled
+            gradle connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -PVERSION_CODE=${{ steps.metadata.outputs.version_code }} -PUPDATE_MANIFEST_URL=http://127.0.0.1:9/disabled
             mkdir -p /tmp/android-ui-screenshots
             adb pull /sdcard/Android/data/com.moontvplus.mobile/files/startup-failed.png /tmp/android-ui-screenshots/ || true
             adb pull /sdcard/Android/data/com.moontvplus.mobile/files/startup-slow.png /tmp/android-ui-screenshots/ || true
