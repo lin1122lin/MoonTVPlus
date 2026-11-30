@@ -424,7 +424,7 @@ test('build emits the native allowlist contract with local HLS and no shared wri
         compilerOptions: { target: ts.ScriptTarget.ES2018, module: ts.ModuleKind.ES2020 }, reportDiagnostics: true,
       });
       assert.equal(source, compiled.outputText);
-      assert.ok(!source.includes('?.') && !source.includes('??') && !source.includes('Promise.allSettled'));
+      assert.ok(!source.includes('?.') && !source.includes('??') && !source.includes('Promise.allSettled') && !source.includes('replaceChildren'));
       for (const match of source.matchAll(/from ['"]\.\/([^'"]+)['"]/g)) assert.ok(fs.existsSync(path.join(output, match[1])));
     }
   } finally { fs.rmSync(output, { recursive: true, force: true }); }

@@ -38,7 +38,7 @@ async function load() {
 }
 
 function render(rows) {
-  $('groups').replaceChildren();
+  $('groups').textContent = '';
   const groups = new Map();
   for (const row of rows) {
     const key = `${row.source}::${row.videoId}`;

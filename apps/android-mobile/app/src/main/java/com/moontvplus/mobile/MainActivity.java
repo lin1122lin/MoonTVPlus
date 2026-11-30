@@ -20,6 +20,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -296,16 +297,19 @@ public class MainActivity extends ComponentActivity {
             return localOfflinePage && !request.isForMainFrame() ? OfflineWebContent.blocked() : null;
         }
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+            if (BuildConfig.DEBUG) Log.d("LinTVPlusLoading", "Navigation started");
             localOfflinePage = OfflineWebContent.isOfflineUrl(Uri.parse(url));
             pageFailed = false;
             pageVisible = false;
             showConnectionPanel(localOfflinePage ? "正在读取本机缓存…" : "正在连接站点…", ConnectionStatus.CONNECTING);
         }
         @Override public void onPageCommitVisible(WebView view, String url) {
+            if (BuildConfig.DEBUG) Log.d("LinTVPlusLoading", "Commit current=" + isCurrentDocument(view, url));
             // A usable document must not wait for slow images or other linked resources.
             if (isCurrentDocument(view, url)) showWebContent();
         }
         @Override public void onPageFinished(WebView view, String url) {
+            if (BuildConfig.DEBUG) Log.d("LinTVPlusLoading", "Finish current=" + isCurrentDocument(view, url) + " failed=" + pageFailed);
             if (isCurrentDocument(view, url)) showWebContent();
         }
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {

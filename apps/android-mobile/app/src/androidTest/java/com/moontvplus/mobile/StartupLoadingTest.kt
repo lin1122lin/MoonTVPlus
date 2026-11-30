@@ -19,6 +19,7 @@ import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 class StartupLoadingTest {
@@ -140,15 +141,23 @@ class StartupLoadingTest {
             var client: Socket? = null
             val responder = thread(isDaemon = true) {
                 try {
-                    server.accept().use { socket ->
+                    while (!server.isClosed) server.accept().use { socket ->
                         client = socket
                         val reader = socket.getInputStream().bufferedReader()
+                        val path = reader.readLine()?.split(" ")?.get(1) ?: return@use
                         while (!reader.readLine().isNullOrEmpty()) { }
-                        requested.countDown()
-                        release.await(45, TimeUnit.SECONDS)
-                        socket.getOutputStream().write(
-                            "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()
-                        )
+                        if (path == "/slow.png") {
+                            requested.countDown()
+                            release.await(45, TimeUnit.SECONDS)
+                            socket.getOutputStream().write(
+                                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()
+                            )
+                        } else {
+                            val body = "<html><body><h1>Startup fixture</h1><img src='/slow.png'></body></html>".toByteArray()
+                            socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n" +
+                                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                            socket.getOutputStream().write(body)
+                        }
                     }
                 } catch (_: java.io.IOException) {
                     // Closing the fixture socket also releases a failed test.
@@ -164,12 +173,7 @@ class StartupLoadingTest {
                         loaded
                     }
                     scenario.onActivity {
-                        webView(it).loadDataWithBaseURL(
-                            BuildConfig.BASE_URL + "/",
-                            "<html><body><h1>Startup fixture</h1>" +
-                                "<img src='http://127.0.0.1:${server.localPort}/slow.png'></body></html>",
-                            "text/html", "UTF-8", null
-                        )
+                        webView(it).loadUrl("http://127.0.0.1:${server.localPort}/fixture")
                     }
                     assertTrue("slow image requested", requested.await(10, TimeUnit.SECONDS))
                     val documentVisible = AtomicBoolean(false)
@@ -216,11 +220,17 @@ class StartupLoadingTest {
                 loaded
             }
             val readerReady = AtomicBoolean(false)
+            val state = AtomicReference("")
             awaitCondition("offline reader initializes without script errors") {
                 scenario.onActivity {
                     webView(it).evaluateJavascript(
-                        "document.getElementById('summary').textContent.indexOf('集完整缓存') !== -1 && document.getElementById('error').hidden"
-                    ) { result -> readerReady.set(result == "true") }
+                        "JSON.stringify({ready:document.getElementById('summary').textContent.indexOf('集完整缓存') !== -1 && document.getElementById('error').hidden," +
+                            "summary:document.getElementById('summary').textContent,error:document.getElementById('error').textContent})"
+                    ) { result ->
+                        if (result != state.getAndSet(result)) android.util.Log.i("StartupSmoke", result)
+                        val decoded = org.json.JSONTokener(result).nextValue()
+                        if (decoded is String) readerReady.set(org.json.JSONObject(decoded).optBoolean("ready"))
+                    }
                 }
                 readerReady.get()
             }
