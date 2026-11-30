@@ -20,6 +20,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -69,9 +70,14 @@ public class MainActivity extends ComponentActivity {
     private boolean fullscreenOrientationLocked;
     private ConnectionPanel connectionPanel;
     private boolean pageFailed;
+    private boolean pageVisible;
     private volatile boolean localOfflinePage;
     private final Handler loadingHandler = new Handler(Looper.getMainLooper());
-    private final Runnable loadingTimeout = () -> showConnectionPanel("站点暂未加载完成，可先查看本机下载。");
+    private final Runnable loadingTimeout = () -> {
+        if (!pageVisible && !pageFailed) {
+            showConnectionPanel("连接耗时较长，可以重试或查看离线内容。", ConnectionStatus.SLOW);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -223,21 +229,42 @@ public class MainActivity extends ComponentActivity {
         connectionPanel = new ConnectionPanel(this,
                 () -> startActivity(new Intent(this, DownloadsActivity.class)),
                 this::openLegacyDownloads,
-                () -> webView.loadUrl(normalizeBaseUrl(BuildConfig.BASE_URL)));
+                () -> {
+                    pageFailed = false;
+                    pageVisible = false;
+                    showConnectionPanel("正在连接站点…", ConnectionStatus.CONNECTING);
+                    webView.loadUrl(normalizeBaseUrl(BuildConfig.BASE_URL));
+                });
         root.addView(connectionPanel, new FrameLayout.LayoutParams(-1, -1));
-        showConnectionPanel("正在连接 LinTVPlus…");
+        showConnectionPanel("正在连接站点…", ConnectionStatus.CONNECTING);
     }
 
     private void showConnectionPanel(String message) {
+        loadingHandler.removeCallbacks(loadingTimeout);
+        showConnectionPanel(message, ConnectionStatus.FAILED);
+    }
+
+    private void showConnectionPanel(String message, ConnectionStatus status) {
         if (connectionPanel == null) return;
-        connectionPanel.setMessage(message); connectionPanel.setVisibility(View.VISIBLE); connectionPanel.bringToFront();
+        if (status == ConnectionStatus.CONNECTING) {
+            loadingHandler.removeCallbacks(loadingTimeout);
+            loadingHandler.postDelayed(loadingTimeout, 20000);
+        }
+        connectionPanel.setMessage(message, status); connectionPanel.setVisibility(View.VISIBLE); connectionPanel.bringToFront();
+    }
+
+    private void showWebContent() {
+        if (pageFailed) return;
+        pageVisible = true;
+        loadingHandler.removeCallbacks(loadingTimeout);
+        connectionPanel.setVisibility(View.GONE);
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent); setIntent(intent);
         if (intent.getBooleanExtra("showLegacyDownloads", false)) {
             openLegacyDownloads();
-        } else {
+        } else if (webView.getUrl() == null) {
             webView.loadUrl(normalizeBaseUrl(BuildConfig.BASE_URL));
         }
     }
@@ -258,28 +285,45 @@ public class MainActivity extends ComponentActivity {
     }
 
     private final class MobileWebViewClient extends WebViewClient {
+        private boolean isCurrentDocument(WebView view, String url) {
+            return url != null && view.getUrl() != null
+                    && Uri.parse(url).buildUpon().fragment(null).build().equals(
+                            Uri.parse(view.getUrl()).buildUpon().fragment(null).build());
+        }
+
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            // Resource requests can precede the UI-thread onPageStarted callback.
+            if (request.isForMainFrame()) localOfflinePage = OfflineWebContent.isOfflineUrl(request.getUrl());
             WebResourceResponse local = OfflineWebContent.response(MainActivity.this, request.getUrl());
             if (local != null) return local;
             return localOfflinePage && !request.isForMainFrame() ? OfflineWebContent.blocked() : null;
         }
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+            if (BuildConfig.DEBUG) Log.d("LinTVPlusLoading", "Navigation started");
             localOfflinePage = OfflineWebContent.isOfflineUrl(Uri.parse(url));
             pageFailed = false;
-            showConnectionPanel(localOfflinePage ? "正在读取本机缓存…" : "正在连接 LinTVPlus…");
-            loadingHandler.removeCallbacks(loadingTimeout); loadingHandler.postDelayed(loadingTimeout, 20000);
+            pageVisible = false;
+            showConnectionPanel(localOfflinePage ? "正在读取本机缓存…" : "正在连接站点…", ConnectionStatus.CONNECTING);
+        }
+        @Override public void onPageCommitVisible(WebView view, String url) {
+            if (BuildConfig.DEBUG) Log.d("LinTVPlusLoading", "Commit current=" + isCurrentDocument(view, url));
+            // A usable document must not wait for slow images or other linked resources.
+            if (isCurrentDocument(view, url)) showWebContent();
         }
         @Override public void onPageFinished(WebView view, String url) {
-            loadingHandler.removeCallbacks(loadingTimeout);
-            if (!pageFailed) {
-                connectionPanel.setVisibility(View.GONE);
-            }
+            if (BuildConfig.DEBUG) Log.d("LinTVPlusLoading", "Finish current=" + isCurrentDocument(view, url) + " failed=" + pageFailed);
+            if (isCurrentDocument(view, url)) showWebContent();
         }
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) { pageFailed = true; showConnectionPanel("暂时无法连接站点，仍可查看本机下载。"); }
+            if (request.isForMainFrame() && isCurrentDocument(view, request.getUrl().toString())) {
+                if (error.getDescription().toString().contains("ERR_ABORTED")) return;
+                pageFailed = true; showConnectionPanel("网络连接失败，请检查网络后重试。");
+            }
         }
         @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
-            if (request.isForMainFrame() && response.getStatusCode() >= 400) { pageFailed = true; showConnectionPanel("站点暂不可用，仍可查看本机下载。"); }
+            if (request.isForMainFrame() && isCurrentDocument(view, request.getUrl().toString()) && response.getStatusCode() >= 400) {
+                pageFailed = true; showConnectionPanel("站点暂不可用（HTTP " + response.getStatusCode() + "），请稍后重试。");
+            }
         }
         @Override
         public boolean shouldOverrideUrlLoading(
@@ -302,8 +346,10 @@ public class MainActivity extends ComponentActivity {
                 SslError error
         ) {
             handler.cancel();
-            pageFailed = true;
-            showConnectionPanel("站点证书验证失败，请检查网络和系统时间。");
+            if (isCurrentDocument(view, error.getUrl())) {
+                pageFailed = true;
+                showConnectionPanel("站点证书验证失败，请检查网络和系统时间。");
+            }
         }
     }
 

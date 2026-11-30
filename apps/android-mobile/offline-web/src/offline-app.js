@@ -19,10 +19,10 @@ async function load() {
   const current = ++refreshGeneration;
   $('error').hidden = true;
   try {
-    const results = await Promise.allSettled([
+    const results = await Promise.all([
       readStore('MoonTVPlusVideoCache', 'manifests'), readStore('MoonTVPlus', 'completedTasks'),
       readStore('MoonTVPlus', 'activeTasks'),
-    ]);
+    ].map(store => store.then(value => ({ status: 'fulfilled', value }), reason => ({ status: 'rejected', reason }))));
     if (current !== refreshGeneration) return;
     const values = results.map(result => result.status === 'fulfilled' ? result.value : []);
     const rows = buildOfflineRows(...values);
@@ -38,7 +38,7 @@ async function load() {
 }
 
 function render(rows) {
-  $('groups').replaceChildren();
+  $('groups').textContent = '';
   const groups = new Map();
   for (const row of rows) {
     const key = `${row.source}::${row.videoId}`;

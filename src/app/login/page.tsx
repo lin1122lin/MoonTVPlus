@@ -93,6 +93,17 @@ function getOIDCProviderIcon(buttonText: string) {
   );
 }
 
+function loginRedirect(value: string | null): string {
+  try {
+    const target = new URL(value || '/', window.location.origin);
+    return target.origin === window.location.origin
+      ? target.pathname + target.search + target.hash
+      : '/';
+  } catch {
+    return '/';
+  }
+}
+
 function LoginPageClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -156,9 +167,9 @@ function LoginPageClient() {
       setTelegramLoginEnabled(Boolean(runtimeConfig?.ENABLE_TELEGRAM_LOGIN));
 
       // 从localStorage读取记住的密码信息
-      const rememberedCredentials = localStorage.getItem('rememberedCredentials');
-      if (rememberedCredentials) {
-        try {
+      try {
+        const rememberedCredentials = localStorage.getItem('rememberedCredentials');
+        if (rememberedCredentials) {
           const credentials = JSON.parse(rememberedCredentials);
           if (credentials.password) {
             setPassword(credentials.password);
@@ -167,10 +178,9 @@ function LoginPageClient() {
             setUsername(credentials.username);
           }
           setRememberPassword(true);
-        } catch (error) {
-          // 清除无效的数据
-          localStorage.removeItem('rememberedCredentials');
         }
+      } catch {
+        // Optional credential storage must not prevent the login form from opening.
       }
     }
   }, []);
@@ -225,10 +235,15 @@ function LoginPageClient() {
       return;
     }
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
       setLoading(true);
       const res = await fetch('/api/login', {
         method: 'POST',
+        signal: controller.signal,
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           password,
@@ -239,19 +254,23 @@ function LoginPageClient() {
 
       if (res.ok) {
         // 处理记住密码逻辑
-        if (rememberPassword) {
-          const credentials: any = { password };
-          // 如果需要用户名且有用户名，就保存用户名
-          if (shouldAskUsername && username) {
-            credentials.username = username;
+        try {
+          if (rememberPassword) {
+            const credentials: any = { password };
+            // 如果需要用户名且有用户名，就保存用户名
+            if (shouldAskUsername && username) {
+              credentials.username = username;
+            }
+            localStorage.setItem('rememberedCredentials', JSON.stringify(credentials));
+          } else {
+            // 如果不记住密码，清除已存储的信息
+            localStorage.removeItem('rememberedCredentials');
           }
-          localStorage.setItem('rememberedCredentials', JSON.stringify(credentials));
-        } else {
-          // 如果不记住密码，清除已存储的信息
-          localStorage.removeItem('rememberedCredentials');
+        } catch {
+          // Authentication already succeeded; remembering credentials is optional.
         }
 
-        const redirect = searchParams.get('redirect') || '/';
+        const redirect = loginRedirect(searchParams.get('redirect'));
         window.location.replace(redirect);
       } else {
         // 登录失败，重置Turnstile
@@ -260,12 +279,8 @@ function LoginPageClient() {
           setTurnstileToken(null);
         }
 
-        if (res.status === 401) {
-          setError('密码错误');
-        } else {
-          const data = await res.json().catch(() => ({}));
-          setError(data.error ?? '服务器错误');
-        }
+        const data = await res.json().catch(() => ({}));
+        setError(data.error ?? (res.status === 401 ? '用户名或密码错误' : '服务器错误'));
       }
     } catch (error) {
       // 网络错误，重置Turnstile
@@ -273,8 +288,9 @@ function LoginPageClient() {
         (window as any).turnstile.reset(turnstileWidgetId);
         setTurnstileToken(null);
       }
-      setError('网络错误，请稍后重试');
+      setError(controller.signal.aborted ? '登录请求超时，请检查网络后重试' : '网络错误，请稍后重试');
     } finally {
+      clearTimeout(timeout);
       setLoading(false);
     }
   };
@@ -312,7 +328,7 @@ function LoginPageClient() {
         const statusData = await statusRes.json().catch(() => ({}));
         if (statusData.status === 'confirmed') {
           window.clearInterval(timer);
-          const redirect = searchParams.get('redirect') || '/';
+          const redirect = loginRedirect(searchParams.get('redirect'));
           window.location.replace(redirect);
         } else if (statusData.status === 'denied') {
           window.clearInterval(timer);
